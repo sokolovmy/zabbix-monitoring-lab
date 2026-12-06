@@ -110,3 +110,7 @@ All external access is bound strictly to `127.0.0.1:${HOME_PORT}` (default `8051
   ```bash
   docker compose down -v
   ```
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
