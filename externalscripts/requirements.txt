@@ -1,0 +1,9 @@
+# Put the Python modules required by your scripts here, preferably pinned.
+# The file may be empty if you only use the standard library.
+# Example syntax (select a version compatible with Python in ALL three images):
+# requests==<version>
+
+py-zabbix>=1.1.7
+# requests>=2.34.2
+requests
+zabbix_utils>=2.0.5

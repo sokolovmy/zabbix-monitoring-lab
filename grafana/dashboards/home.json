@@ -1,0 +1,21 @@
+{
+  "uid": "lab-home",
+  "title": "Zabbix Monitoring Lab",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "type": "text",
+      "id": 1,
+      "title": "Zabbix",
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 24 },
+      "options": {
+        "mode": "html",
+        "content": "<a href=\"/zabbix5/\" target=\"_blank\" rel=\"noopener noreferrer\">Zabbix 5</a><br/><a href=\"/zabbix7/\" target=\"_blank\" rel=\"noopener noreferrer\">Zabbix 7</a><br/><a href=\"/zabbix8/\" target=\"_blank\" rel=\"noopener noreferrer\">Zabbix 8</a>"
+      }
+    }  ]
+}

@@ -1,0 +1,246 @@
+# Docker Compose v2 — monitoring lab.
+#
+# One PostgreSQL instance with three databases (zabbix5/zabbix7/zabbix8),
+# one Zabbix server + web per version, a shared agent, Grafana with the
+# Zabbix plugin and nginx as the single entry point (127.0.0.1:${HOME_PORT}).
+#
+# Zero-click login: nginx injects an Authorization header for /zabbixN/ and
+# Zabbix's native index_http.php logs the user in (no browser prompt);
+# Grafana runs with anonymous Admin access.
+services:
+  db:
+    image: postgres:${POSTGRES_VERSION}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+    volumes:
+      - pg-managed:/var/lib/postgresql/data
+    networks: [zbx5, zbx7, zbx8]
+    healthcheck:
+      test: ["CMD-SHELL", 'PGPASSWORD="$${POSTGRES_PASSWORD}" psql -X -w -h 127.0.0.1 -U "$${POSTGRES_USER}" -d postgres -v ON_ERROR_STOP=1 -Atqc "SELECT 1" >/dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  zabbix5-server:
+    build:
+      context: .
+      args:
+        - ZABBIX_TAG=${ZABBIX5_TAG}
+      dockerfile: docker/zabbix.Dockerfile
+    # image: zabbix/zabbix-server-pgsql:${ZABBIX5_TAG}
+    restart: unless-stopped
+    environment:
+      DB_SERVER_HOST: db
+      POSTGRES_DB: zabbix5
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      ZBX_EXTERNALSCRIPTS: /usr/lib/zabbix/externalscripts
+      TZ: ${TZ:-Europe/Moscow}
+    volumes:
+      - type: bind
+        source: ${EXTERNALSCRIPTS_DIR:-./externalscripts}
+        target: /usr/lib/zabbix/externalscripts
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [zbx5]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  zabbix5-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-${ZABBIX5_TAG}
+    restart: unless-stopped
+    environment:
+      DB_SERVER_HOST: db
+      POSTGRES_DB: zabbix5
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      ZBX_SERVER_HOST: zabbix5-server
+      # 8.0-only feature flag (default true); harmless on 5.0/7.0.
+      ZBX_HTTP_AUTH_ENABLED: "true"
+      PHP_TZ: ${TZ:-Europe/Moscow}
+    networks: [zbx5, frontend]
+    depends_on:
+      zabbix5-server:
+        condition: service_started
+
+  zabbix7-server:
+    build:
+      context: .
+      args:
+        - ZABBIX_TAG=${ZABBIX7_TAG}
+      dockerfile: docker/zabbix.Dockerfile
+    # image: zabbix/zabbix-server-pgsql:${ZABBIX7_TAG}
+    restart: unless-stopped
+    environment:
+      DB_SERVER_HOST: db
+      POSTGRES_DB: zabbix7
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      ZBX_EXTERNALSCRIPTS: /usr/lib/zabbix/externalscripts
+      TZ: ${TZ:-Europe/Moscow}
+    volumes:
+      - type: bind
+        source: ${EXTERNALSCRIPTS_DIR:-./externalscripts}
+        target: /usr/lib/zabbix/externalscripts
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [zbx7]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  zabbix7-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-${ZABBIX7_TAG}
+    restart: unless-stopped
+    environment:
+      DB_SERVER_HOST: db
+      POSTGRES_DB: zabbix7
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      ZBX_SERVER_HOST: zabbix7-server
+      ZBX_HTTP_AUTH_ENABLED: "true"
+      PHP_TZ: ${TZ:-Europe/Moscow}
+    networks: [zbx7, frontend]
+    depends_on:
+      zabbix7-server:
+        condition: service_started
+
+  zabbix8-server:
+    build:
+      context: .
+      args:
+        - ZABBIX_TAG=${ZABBIX8_TAG}
+      dockerfile: docker/zabbix.Dockerfile
+    # image: zabbix/zabbix-server-pgsql:${ZABBIX8_TAG}
+    restart: unless-stopped
+    environment:
+      DB_SERVER_HOST: db
+      POSTGRES_DB: zabbix8
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      ZBX_EXTERNALSCRIPTS: /usr/lib/zabbix/externalscripts
+      TZ: ${TZ:-Europe/Moscow}
+    volumes:
+      - type: bind
+        source: ${EXTERNALSCRIPTS_DIR:-./externalscripts}
+        target: /usr/lib/zabbix/externalscripts
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [zbx8]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  zabbix8-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-${ZABBIX8_TAG}
+    restart: unless-stopped
+    environment:
+      DB_SERVER_HOST: db
+      POSTGRES_DB: zabbix8
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      ZBX_SERVER_HOST: zabbix8-server
+      ZBX_HTTP_AUTH_ENABLED: "true"
+      PHP_TZ: ${TZ:-Europe/Moscow}
+    networks: [zbx8, frontend]
+    depends_on:
+      zabbix8-server:
+        condition: service_started
+
+  # One-shot: waits for each schema to appear, then enables HTTP-auth
+  # (zero-click login) and points the default "Zabbix server" host agent
+  # interface at the shared-agent container. Exits when done.
+  db-init:
+    image: postgres:${POSTGRES_VERSION}
+    restart: "no"
+    environment:
+      DB_HOST: db
+      DB_USER: zabbix
+      DB_PASSWORD: ${DB_PASSWORD}
+    networks: [zbx5, zbx7, zbx8]
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./docker/db-init.sh:/db-init.sh:ro
+    entrypoint: ["/bin/sh", "/db-init.sh"]
+
+  grafana:
+    build:
+      context: .
+      dockerfile: docker/grafana.Dockerfile
+      args:
+        GRAFANA_VERSION: ${GRAFANA_VERSION}
+        ZABBIX_PLUGIN_VERSION: ${ZABBIX_PLUGIN_VERSION}
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # Zero-click: open /grafana/ and land in the UI as anonymous Admin.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_SERVER_ROOT_URL: ${PUBLIC_URL:-http://localhost:${HOME_PORT}}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SERVER_ENFORCE_DOMAIN: "false"
+      # Open the lab dashboard (grafana/dashboards/home.json) on the main page.
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/lab-dashboards/home.json
+      ZABBIX5_API_USER: ${ZABBIX5_API_USER:-Admin}
+      ZABBIX5_API_PASSWORD: ${ZABBIX5_API_PASSWORD:-zabbix}
+      ZABBIX7_API_USER: ${ZABBIX7_API_USER:-Admin}
+      ZABBIX7_API_PASSWORD: ${ZABBIX7_API_PASSWORD:-zabbix}
+      ZABBIX8_API_USER: ${ZABBIX8_API_USER:-Admin}
+      ZABBIX8_API_PASSWORD: ${ZABBIX8_API_PASSWORD:-zabbix}
+    volumes:
+      - ./grafana/dashboards:/etc/lab-dashboards:ro
+      - grafana-managed:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    networks: [frontend]
+    depends_on:
+      zabbix5-web:
+        condition: service_started
+      zabbix7-web:
+        condition: service_started
+      zabbix8-web:
+        condition: service_started
+
+  # Serves the "Zabbix server" host of all three instances (passive checks).
+  shared-agent:
+    image: zabbix/zabbix-agent2:${AGENT_TAG:-alpine-latest}
+    restart: unless-stopped
+    environment:
+      ZBX_HOSTNAME: "Zabbix server"
+      ZBX_SERVER_HOST: zabbix5-server,zabbix7-server,zabbix8-server
+      ZBX_PASSIVE_ALLOW: "true"
+      ZBX_ACTIVE_ALLOW: "false"
+    networks: [zbx5, zbx7, zbx8]
+    depends_on: [zabbix5-server, zabbix7-server, zabbix8-server]
+
+  nginx:
+    image: nginx:${NGINX_VERSION}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${HOME_PORT}:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [frontend]
+    depends_on:
+      grafana:
+        condition: service_started
+
+volumes:
+  pg-managed:
+  grafana-managed:
+
+networks:
+  frontend:
+  zbx5:
+  zbx7:
+  zbx8:
